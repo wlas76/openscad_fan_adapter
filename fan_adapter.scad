@@ -1,40 +1,46 @@
 // Fan duct reconstructed from the measured scan envelope and the reference photo.
 // Dimensions are in millimeters. The rectangular mouth rests on the build plate.
 
-/* [Output] */
-part = "adapter"; // [adapter, rectangular_coupon, round_coupon]
-
 /* [Rectangular connection] */
-mouth_outer = [53, 27];
 mouth_corner_radius = 2.5;
-mouth_fit_clearance = 0; // Per side, subtracted from the outer fit dimensions.
-mouth_collar_height = 7.5;
-flange_outer = [57.5, 32.5];
-flange_corner_radius = 3.5;
-flange_ramp_height = 3.5;
-flange_band_height = 2;
+mouth_collar_height = 9;
+flange_overhang = 2.5;
+flange_height = 5;
 
 /* [Transition and round connection] */
 transition_start = [42, 32.4];
 transition_corner_radius = 9;
-transition_height = 11.25;
+transition_height = 10.25;
 spigot_outer_diameter = 32.4;
 spigot_fit_clearance = 0; // Radial clearance, subtracted from the outer radius.
-spigot_length = 37.5;
+spigot_length = 16;
 wall = 1.8;
 
-/* [Fit coupons and resolution] */
-round_coupon_height = 8;
+/* [Warm-forming socket] */
+forming_bore_diameter = 25.1;
+forming_depth = 13;
+forming_taper_height = 2.2;
+entry_chamfer = 0.75;
+starter_pitch = 25.4 / 14;
+starter_turns = 2;
+starter_groove_depth = 0.4;
+
+/* [Resolution] */
 arc_segments = 24;
 
 /* [Hidden] */
+// Fixed nominal mating envelope. The rectangular inlet has no fit allowance.
+mouth_outer = [54.2, 28.3];
+mouth_fit_clearance = 0;
 epsilon = 0.01;
 mouth_xy = mouth_outer - [2, 2] * mouth_fit_clearance;
 mouth_radius = mouth_corner_radius - mouth_fit_clearance;
 spigot_radius = spigot_outer_diameter / 2 - spigot_fit_clearance;
+flow_radius = spigot_radius - wall;
+forming_radius = forming_bore_diameter / 2;
+starter_half_width = 0.35 * starter_pitch;
 z_collar = mouth_collar_height;
-z_ramp = z_collar + flange_ramp_height;
-z_flange = z_ramp + flange_band_height;
+z_flange = z_collar + flange_height;
 z_spigot = z_flange + transition_height;
 z_end = z_spigot + spigot_length;
 
@@ -45,7 +51,8 @@ function inset(p, d) = [p[0], p[1] - [2, 2] * d, p[2] - d];
 function full_profile(p) = p[2] > 0 && min(p[1]) >= 2 * p[2] - epsilon;
 
 mouth = rounded_rect_profile(0, mouth_xy, mouth_radius);
-flange = rounded_rect_profile(z_ramp, flange_outer, flange_corner_radius);
+// Offset the straight sides and the corner arcs by the same amount.
+flange = at_z(inset(mouth, -flange_overhang), z_collar);
 shoulder = rounded_rect_profile(z_flange, transition_start, transition_corner_radius);
 spigot = round_profile(z_spigot, spigot_radius);
 
@@ -66,18 +73,26 @@ function max_expansion(a, b) =
     max([for (angle = [0:90]) support_distance(b, angle) - support_distance(a, angle)]);
 
 module validate_parameters() {
-    assert(part == "adapter" || part == "rectangular_coupon" || part == "round_coupon",
-        "Select adapter, rectangular_coupon, or round_coupon.");
-    assert(mouth_fit_clearance >= 0 && spigot_fit_clearance >= 0,
-        "Fit clearances must be nonnegative.");
-    assert(wall > 0 && mouth_collar_height > epsilon && flange_ramp_height > epsilon &&
-           flange_band_height > epsilon && transition_height > epsilon && spigot_length > epsilon,
+    assert(mouth[1] == [54.2, 28.3] && mouth_fit_clearance == 0,
+        "The rectangular inlet outside dimensions are fixed at 54.2 x 28.3 mm.");
+    assert(spigot_fit_clearance >= 0, "Spigot fit clearance must be nonnegative.");
+    assert(wall > 0 && mouth_collar_height > epsilon && flange_height > epsilon &&
+           transition_height > epsilon && spigot_length > epsilon,
         "Wall and section heights must be positive.");
-    assert(round_coupon_height > 0 && round_coupon_height <= spigot_length,
-        "The round coupon must fit within the spigot.");
+    assert(forming_radius > 0 && forming_radius < flow_radius &&
+           forming_taper_height >= flow_radius - forming_radius &&
+           forming_depth + forming_taper_height < spigot_length - epsilon,
+        "The forming bore and its self-supporting taper must fit within the spigot.");
+    assert(entry_chamfer > 0 && forming_radius + entry_chamfer <= flow_radius &&
+           starter_pitch > 0 && starter_turns > 0 && starter_groove_depth > 0 &&
+           forming_radius + starter_groove_depth <= flow_radius &&
+           starter_groove_depth + 0.15 <= starter_half_width &&
+           starter_turns * starter_pitch > entry_chamfer + starter_half_width &&
+           starter_turns * starter_pitch + starter_half_width < forming_depth,
+        "The starter groove and entry chamfer must fit within the forming socket.");
     assert(arc_segments >= 8 && arc_segments == floor(arc_segments),
         "Use an integer arc resolution of at least eight segments per quadrant.");
-    assert(len(mouth_outer) == 2 && len(flange_outer) == 2 && len(transition_start) == 2,
+    assert(len(mouth_outer) == 2 && len(transition_start) == 2,
         "Rectangular profiles require width and depth.");
     assert(min([for (p = [mouth, flange, shoulder, spigot, cavity_entry,
                           cavity_collar, cavity_shoulder, cavity_spigot])
@@ -88,9 +103,10 @@ module validate_parameters() {
         "The cavity must stay within the rectangular collar.");
     assert(max_expansion(flange, shoulder) <= epsilon,
         "The transition shoulder must fit inside the flange.");
-    assert(max_expansion(mouth, flange) <= flange_ramp_height - 2 * epsilon &&
-           max_expansion(shoulder, spigot) <= transition_height - epsilon,
-        "An exterior expansion exceeds 45 degrees from vertical.");
+    assert(max_expansion(flange, mouth) < -epsilon,
+        "The stop flange must extend beyond the collar around the entire inlet.");
+    assert(max_expansion(shoulder, spigot) <= transition_height - epsilon,
+        "The exterior transition exceeds 45 degrees from vertical.");
     assert(max_expansion(cavity_collar, cavity_entry) <= z_collar &&
            max_expansion(cavity_shoulder, cavity_collar) <= z_flange - z_collar &&
            max_expansion(cavity_spigot, cavity_shoulder) <= transition_height,
@@ -125,17 +141,61 @@ module loft_section(lower, upper) {
 
 module outside() {
     loft_section(mouth, at_z(mouth, z_collar + epsilon));
-    loft_section(at_z(mouth, z_collar), flange);
-    loft_section(at_z(flange, z_ramp - epsilon), at_z(flange, z_flange));
+    // The horizontal underside is the seating face. Inspect its overhang in the slicer.
+    translate([0, 0, flange[0]])
+        linear_extrude(flange_height)
+            profile_2d(flange[1], flange[2]);
     loft_section(at_z(shoulder, z_flange - epsilon), spigot);
     loft_section(at_z(spigot, z_spigot - epsilon), at_z(spigot, z_end));
+}
+
+module starter_groove(top_z) {
+    // A shallow right-hand guide leaves the deeper bore available for warm forming.
+    // The triangular groove uses approximately 45-degree flanks from vertical.
+    sweep_height = starter_turns * starter_pitch + starter_half_width + epsilon;
+    steps = ceil(4 * arc_segments * sweep_height / starter_pitch);
+    bottom_z = top_z - starter_turns * starter_pitch;
+    points = [for (step = [0:steps])
+        let(rise = sweep_height * step / steps,
+            angle = 360 * rise / starter_pitch,
+            inner = forming_radius - 0.15,
+            outer = forming_radius - 0.05 + (starter_groove_depth + 0.05) *
+                min(1, rise / (0.35 * starter_pitch)))
+        for (profile_pt = [[inner, -starter_half_width], [outer, 0], [inner, starter_half_width]])
+            [profile_pt[0] * cos(angle), profile_pt[0] * sin(angle), bottom_z + rise + profile_pt[1]]
+    ];
+    faces = concat(
+        [[2, 1, 0]],
+        [for (step = [0:steps - 1], side = [0:2])
+            let(a = 3 * step + side, b = 3 * step + (side + 1) % 3)
+            each [[a, b, b + 3], [a, b + 3, a + 3]]],
+        [[3 * steps, 3 * steps + 1, 3 * steps + 2]]
+    );
+    polyhedron(points, faces, convexity = 6);
+}
+
+module spigot_bore(base_z) {
+    taper_top = spigot_length - forming_depth;
+    translate([0, 0, base_z])
+        rotate_extrude($fn = 4 * arc_segments)
+            polygon([
+                [0, -epsilon],
+                [flow_radius, -epsilon],
+                [flow_radius, taper_top - forming_taper_height],
+                [forming_radius, taper_top],
+                [forming_radius, spigot_length - entry_chamfer],
+                [forming_radius + entry_chamfer, spigot_length],
+                [forming_radius + entry_chamfer, spigot_length + epsilon],
+                [0, spigot_length + epsilon]
+            ]);
+    starter_groove(base_z + spigot_length);
 }
 
 module airway() {
     loft_section(at_z(cavity_entry, -epsilon), at_z(cavity_collar, z_collar + epsilon));
     loft_section(cavity_collar, at_z(cavity_shoulder, z_flange + epsilon));
     loft_section(cavity_shoulder, cavity_spigot);
-    loft_section(at_z(cavity_spigot, z_spigot - epsilon), at_z(cavity_spigot, z_end + epsilon));
+    spigot_bore(z_spigot);
 }
 
 module adapter() {
@@ -145,29 +205,4 @@ module adapter() {
     }
 }
 
-module rectangular_coupon() {
-    extent = max(max(mouth_xy), max(flange_outer));
-    intersection() {
-        adapter();
-        translate([-extent, -extent, 0])
-            cube([2 * extent, 2 * extent, z_flange]);
-    }
-}
-
-module round_coupon() {
-    difference() {
-        cylinder(h = round_coupon_height, r = spigot_radius, $fn = 4 * arc_segments);
-        translate([0, 0, -epsilon])
-            cylinder(h = round_coupon_height + 2 * epsilon, r = spigot_radius - wall,
-                $fn = 4 * arc_segments);
-    }
-}
-
-validate_parameters() {
-    if (part == "rectangular_coupon")
-        rectangular_coupon();
-    else if (part == "round_coupon")
-        round_coupon();
-    else
-        adapter();
-}
+validate_parameters() adapter();
